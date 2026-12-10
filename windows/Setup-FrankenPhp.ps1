@@ -31,30 +31,17 @@ trap {
     Show-FrankenPhpError $_
     exit 1
 }
-if ($ShowHelp -or $args -contains '--help' -or $MyInvocation.UnboundArguments -contains '--help' -or $MyInvocation.Line -match '(?:^|\s)--help(?:\s|$)') {
+. (Join-Path $PSScriptRoot 'internal\FrankenPhp-Helpers.ps1')
+if (Test-FrankenPhpHelpRequested -ShowHelp:$ShowHelp -Arguments $args -Invocation $MyInvocation) {
     Write-Host "Usage: $([IO.Path]::GetFileName($PSCommandPath)) [parameters]"
     Get-Help -Name $PSCommandPath -Full | Out-Host
     return
 }
-. (Join-Path $PSScriptRoot 'internal\FrankenPhp-Helpers.ps1')
 Assert-FrankenPhpAdministrator
-[Net.ServicePointManager]::SecurityProtocol = `
-    [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Enable-FrankenPhpTls12
 
 function Write-Step([string] $Message) {
     Write-Host "`n==> $Message" -ForegroundColor Cyan
-}
-
-function Invoke-CheckedCommand {
-    param(
-        [string] $Executable,
-        [string[]] $Arguments
-    )
-
-    & $Executable @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Command failed with exit code $LASTEXITCODE`: $Executable $($Arguments -join ' ')"
-    }
 }
 
 if (Test-Path $ConfigPath -PathType Leaf) {
@@ -74,7 +61,7 @@ $InstallPath = [IO.Path]::GetFullPath($InstallPath)
 $frankenPhp = Join-Path $InstallPath 'frankenphp.exe'
 $php = Join-Path $InstallPath 'php.exe'
 if (-not (Test-Path $frankenPhp -PathType Leaf) -or -not (Test-Path $php -PathType Leaf)) {
-    throw "FrankenPHP is not installed at $InstallPath. Run Install-Php.ps1 and choose FrankenPHP first."
+    throw "FrankenPHP is not installed at $InstallPath. Install the FrankenPHP Windows release there first."
 }
 if ($ServiceName -notmatch '^[A-Za-z0-9_.-]+$') {
     throw "Invalid service name '$ServiceName'."
@@ -99,19 +86,7 @@ if ($Port -eq $AdminPort) {
 
 $scriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appPathCache = Join-Path $scriptPath '.cache'
-if (-not $PSBoundParameters.ContainsKey('AppPath')) {
-    if (Test-Path $appPathCache -PathType Leaf) {
-        $cachedAppPath = [IO.File]::ReadAllText($appPathCache).Trim()
-        if (-not [string]::IsNullOrWhiteSpace($cachedAppPath)) {
-            $AppPath = $cachedAppPath
-        }
-    }
-
-    $selectedAppPath = Read-Host "Application directory [$AppPath]"
-    if (-not [string]::IsNullOrWhiteSpace($selectedAppPath)) {
-        $AppPath = $selectedAppPath
-    }
-}
+$AppPath = Resolve-FrankenPhpAppPath -AppPath $AppPath -Explicit:$PSBoundParameters.ContainsKey('AppPath') -CachePath $appPathCache
 
 $AppPath = [IO.Path]::GetFullPath($AppPath)
 if ($AppPath.TrimEnd('\').Equals($InstallPath.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {

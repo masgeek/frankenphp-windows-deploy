@@ -12,12 +12,12 @@ trap {
     Show-FrankenPhpError $_
     exit 1
 }
-if ($ShowHelp -or $args -contains '--help' -or $MyInvocation.UnboundArguments -contains '--help' -or $MyInvocation.Line -match '(?:^|\s)--help(?:\s|$)') {
+. (Join-Path $PSScriptRoot 'FrankenPhp-Helpers.ps1')
+if (Test-FrankenPhpHelpRequested -ShowHelp:$ShowHelp -Arguments $args -Invocation $MyInvocation) {
     Write-Host "Usage: $([IO.Path]::GetFileName($PSCommandPath)) [parameters]"
     Get-Help -Name $PSCommandPath -Full | Out-Host
     return
 }
-. (Join-Path $PSScriptRoot 'FrankenPhp-Helpers.ps1')
 
 if (
     -not $PSBoundParameters.ContainsKey('AppPath') -and
@@ -32,19 +32,7 @@ if (
 $scriptPath = Split-Path -Parent $MyInvocation.MyCommand.Path
 $windowsPath = Split-Path -Parent $scriptPath
 $appPathCache = Join-Path $windowsPath '.cache'
-if (-not $PSBoundParameters.ContainsKey('AppPath')) {
-    if (Test-Path $appPathCache -PathType Leaf) {
-        $cachedAppPath = [IO.File]::ReadAllText($appPathCache).Trim()
-        if (-not [string]::IsNullOrWhiteSpace($cachedAppPath)) {
-            $AppPath = $cachedAppPath
-        }
-    }
-
-    $selectedAppPath = Read-Host "Application directory [$AppPath]"
-    if (-not [string]::IsNullOrWhiteSpace($selectedAppPath)) {
-        $AppPath = $selectedAppPath
-    }
-}
+$AppPath = Resolve-FrankenPhpAppPath -AppPath $AppPath -Explicit:$PSBoundParameters.ContainsKey('AppPath') -CachePath $appPathCache
 
 $AppPath = [IO.Path]::GetFullPath($AppPath)
 

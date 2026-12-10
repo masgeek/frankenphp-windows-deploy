@@ -10,14 +10,13 @@ trap {
     Show-FrankenPhpError $_
     exit 1
 }
-if ($ShowHelp -or $args -contains '--help' -or $MyInvocation.UnboundArguments -contains '--help' -or $MyInvocation.Line -match '(?:^|\s)--help(?:\s|$)') {
+. (Join-Path $PSScriptRoot 'FrankenPhp-Helpers.ps1')
+if (Test-FrankenPhpHelpRequested -ShowHelp:$ShowHelp -Arguments $args -Invocation $MyInvocation) {
     Write-Host "Usage: $([IO.Path]::GetFileName($PSCommandPath)) [parameters]"
     Get-Help -Name $PSCommandPath -Full | Out-Host
     return
 }
-. (Join-Path $PSScriptRoot 'FrankenPhp-Helpers.ps1')
-[Net.ServicePointManager]::SecurityProtocol = `
-    [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Enable-FrankenPhpTls12
 
 $php = Join-Path $InstallPath 'php.exe'
 $extensionPath = Join-Path $InstallPath 'ext'
