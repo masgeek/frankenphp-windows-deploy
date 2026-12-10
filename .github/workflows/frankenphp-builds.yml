@@ -278,7 +278,7 @@ jobs:
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
-          name: frankenphp-php${{ matrix.minor }}
+          name: frankenphp-${{ needs.plan.outputs.fphp_version }}-php${{ matrix.php }}-windows-x86_64
           path: |
             ${{ env.ZIP_NAME }}
             frankenphp-*.build.json
@@ -300,7 +300,7 @@ jobs:
       - name: Download builds
         uses: actions/download-artifact@v4
         with:
-          pattern: frankenphp-php*
+          pattern: frankenphp-*-windows-x86_64
           merge-multiple: true
           path: dl
 
