@@ -1,1 +1,6 @@
+bin/
+obj/
+publish/
+*.cache
+.vs/
 windows/.cache
