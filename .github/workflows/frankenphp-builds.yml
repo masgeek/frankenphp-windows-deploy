@@ -1,0 +1,382 @@
+name: Build FrankenPHP per PHP version
+
+# FrankenPHP's own Windows release is a single zip that bundles only the newest PHP, and its php8ts.dll cannot be
+# swapped for another PHP minor (frankenphp.exe is compiled against one PHP). This workflow builds FrankenPHP for
+# Windows once per PHP minor (8.3, 8.4, 8.5, 8.6, ...) from upstream's source, publishes each build as a release in
+# this repository, and keeps an index of them that PHP Manager reads.
+#
+#   plan     decides which FrankenPHP + PHP combinations still need a build
+#   build    one Windows job per PHP minor (same steps as php/frankenphp's windows.yaml, pinned to that PHP)
+#   publish  one release per build + index.json on the `frankenphp-index` branch
+#
+# Release tags (frankenphp-<fphp>-php<php>) point at commits on the `frankenphp-index` branch, which is not part of
+# the main/develop history, so they never confuse the app's own `git describe` based version bump.
+on:
+  workflow_dispatch:
+    inputs:
+      frankenphp_version:
+        description: "FrankenPHP version, e.g. 1.14.1 (empty = latest release)"
+        required: false
+        type: string
+      php_minors:
+        description: "PHP minors to build, comma separated (empty = 8.3,8.4,8.5,8.6)"
+        required: false
+        type: string
+  schedule:
+    - cron: "0 7 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frankenphp-builds
+  cancel-in-progress: false
+
+env:
+  PHP_DOWNLOAD_BASE: "https://downloads.php.net/~windows/releases/"
+  DEFAULT_MINORS: "8.3,8.4,8.5,8.6"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_builds: ${{ steps.plan.outputs.has_builds }}
+      fphp_version: ${{ steps.plan.outputs.fphp_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Plan builds
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.frankenphp_version }}
+          INPUT_MINORS: ${{ inputs.php_minors }}
+        run: |
+          $version = $env:INPUT_VERSION
+          if (-not $version) { $version = gh release view --repo php/frankenphp --json tagName --jq '.tagName' }
+          $minors = if ($env:INPUT_MINORS) { $env:INPUT_MINORS } else { $env:DEFAULT_MINORS }
+
+          $listing = Join-Path $env:RUNNER_TEMP 'listing.html'
+          $existing = Join-Path $env:RUNNER_TEMP 'existing.txt'
+          Invoke-WebRequest -Uri $env:PHP_DOWNLOAD_BASE -OutFile $listing -UseBasicParsing
+          gh release list --repo $env:GITHUB_REPOSITORY --limit 1000 --json tagName --jq '.[].tagName' | Set-Content $existing
+
+          ./.github/scripts/frankenphp-plan.ps1 `
+            -FrankenphpVersion $version -PhpMinors $minors `
+            -ListingFile $listing -ExistingTagsFile $existing `
+            -OutputFile $env:GITHUB_OUTPUT
+
+  build:
+    name: PHP ${{ matrix.minor }}
+    needs: plan
+    if: needs.plan.outputs.has_builds == 'true'
+    runs-on: windows-latest
+    # One PHP line failing (an older PHP can need a different toolchain) must not stop the others.
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      REF: v${{ needs.plan.outputs.fphp_version }}
+      FRANKENPHP_VERSION: ${{ needs.plan.outputs.fphp_version }}
+      PHP_VERSION: ${{ matrix.php }}
+      GOTOOLCHAIN: local
+      GOFLAGS: "-ldflags=-extldflags=-fuse-ld=lld -tags=nobadger,nomysql,nopgx,deprecated_topic,deprecated_claim"
+      CC: clang
+      CXX: clang++
+      DIR_NAME: frankenphp-windows-x86_64
+      ZIP_NAME: frankenphp-${{ needs.plan.outputs.fphp_version }}-php${{ matrix.php }}-windows-x86_64.zip
+    steps:
+      - name: Configure Git
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout FrankenPHP ${{ env.REF }}
+        uses: actions/checkout@v7
+        with:
+          repository: php/frankenphp
+          ref: ${{ env.REF }}
+          path: frankenphp
+          persist-credentials: false
+
+      - id: version
+        uses: ./frankenphp/.github/actions/version
+        with:
+          ref: ${{ env.REF }}
+
+      - name: Setup Go
+        uses: ./frankenphp/.github/actions/setup-go
+        with:
+          working-directory: frankenphp
+          cache: false
+
+      # The runner's preinstalled vcpkg lags behind; port scripts must match the baseline
+      - name: Sync Vcpkg With Baseline
+        working-directory: frankenphp
+        run: |
+          $baseline = (Get-Content vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          git -C $env:VCPKG_INSTALLATION_ROOT fetch --quiet origin $baseline
+          git -C $env:VCPKG_INSTALLATION_ROOT checkout --quiet $baseline
+          & "$env:VCPKG_INSTALLATION_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+
+      - name: Install Vcpkg Libraries
+        working-directory: frankenphp
+        run: "vcpkg install"
+
+      - name: Download Watcher
+        run: |
+          $latestTag = gh release list --repo e-dant/watcher --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName'
+          Write-Host "Latest Watcher version: $latestTag"
+
+          gh release download $latestTag --repo e-dant/watcher --pattern "*x86_64-pc-windows-msvc.tar" -O watcher.tar
+
+          tar -xf "watcher.tar" -C "$env:GITHUB_WORKSPACE"
+          Rename-Item -Path "$env:GITHUB_WORKSPACE\x86_64-pc-windows-msvc" -NewName "watcher"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Unlike upstream (newest PHP), this downloads the exact PHP the plan chose for this matrix entry.
+      - name: Download PHP ${{ matrix.php }}
+        run: |
+          $dirName = $env:DIR_NAME
+          Write-Host "PHP ${{ matrix.php }}: ${{ matrix.zip }}"
+
+          Invoke-WebRequest -Uri "$env:PHP_DOWNLOAD_BASE/${{ matrix.zip }}" -OutFile "$env:TEMP\php.zip"
+          Expand-Archive -Path "$env:TEMP\php.zip" -DestinationPath "$env:GITHUB_WORKSPACE\$dirName"
+
+          Invoke-WebRequest -Uri "$env:PHP_DOWNLOAD_BASE/${{ matrix.devel }}" -OutFile "$env:TEMP\php-devel.zip"
+          Expand-Archive -Path "$env:TEMP\php-devel.zip" -DestinationPath "$env:GITHUB_WORKSPACE\php-devel"
+
+          # Newer VS packs ship the CLI objects embedded in php8embed.lib as LTCG (/GL) bitcode. lld-link cannot
+          # consume those members, and their archive index also advertises CRT symbols (printf, fprintf, ...) that
+          # would otherwise be resolved from them before the CRT is scanned. The SAPI objects we embed only need
+          # php_embed.obj. (Same fix as upstream; harmless for packs that do not need it.)
+          $embedLib = "$env:GITHUB_WORKSPACE\$dirName\php8embed.lib"
+          if (Test-Path "C:\Program Files\LLVM\bin\llvm-ar.exe") {
+            $llvmAr = "C:\Program Files\LLVM\bin\llvm-ar.exe"
+          } else {
+            $llvmAr = "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\bin\llvm-ar.exe"
+          }
+          $ltcgMembers = & $llvmAr t $embedLib | Where-Object { $_ -match '\\sapi\\cli\\.*\.obj$' }
+          if ($ltcgMembers) { & $llvmAr d $embedLib @ltcgMembers }
+
+      - name: Prepare env
+        run: |
+          $vcpkgRoot = "$env:GITHUB_WORKSPACE\frankenphp\vcpkg_installed\x64-windows"
+          $watcherRoot = "$env:GITHUB_WORKSPACE\watcher"
+          $phpBin = "$env:GITHUB_WORKSPACE\$env:DIR_NAME"
+          $phpDevel = (Get-ChildItem "$env:GITHUB_WORKSPACE\php-devel" -Directory | Select-Object -First 1).FullName
+
+          "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\Llvm\bin" >> $env:GITHUB_PATH
+          "$vcpkgRoot\bin" >> $env:GITHUB_PATH
+          "$watcherRoot" >> $env:GITHUB_PATH
+          "$phpBin" >> $env:GITHUB_PATH
+
+          "PKG_CONFIG_PATH=$vcpkgRoot\lib\pkgconfig" >> $env:GITHUB_ENV
+          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext" >> $env:GITHUB_ENV
+          "CGO_LDFLAGS=-L$vcpkgRoot\lib -lbrotlienc -L$watcherRoot -llibwatcher-c -L$phpBin -L$phpDevel\lib -lphp8ts -lphp8embed" >> $env:GITHUB_ENV
+
+      - name: Embed Windows icon and metadata
+        working-directory: frankenphp\caddy\frankenphp
+        run: |
+          go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
+
+          $major = 0; $minor = 0; $patch = 0; $build = 0
+          if ($env:FRANKENPHP_VERSION -match '^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$') {
+            $major = [int]$Matches['major']
+            $minor = [int]$Matches['minor']
+            $patch = [int]$Matches['patch']
+          }
+
+          $json = @{
+            FixedFileInfo = @{
+              FileVersion = @{ Major = $major; Minor = $minor; Patch = $patch; Build = $build }
+              ProductVersion = @{ Major = $major; Minor = $minor; Patch = $patch; Build = $build }
+            }
+            StringFileInfo = @{
+              CompanyName = "FrankenPHP"
+              FileDescription = "The modern PHP app server"
+              FileVersion = $env:FRANKENPHP_VERSION
+              InternalName = "frankenphp"
+              OriginalFilename = "frankenphp.exe"
+              LegalCopyright = "(c) 2022 Kévin Dunglas, MIT License"
+              ProductName = "FrankenPHP"
+              ProductVersion = $env:FRANKENPHP_VERSION
+              Comments = "https://frankenphp.dev/"
+            }
+            VarFileInfo = @{
+              Translation = @{ LangID = 9; CharsetID = 1200 }
+            }
+          } | ConvertTo-Json -Depth 10
+          $json | Set-Content "versioninfo.json"
+
+          goversioninfo -64 -icon ..\..\frankenphp.ico versioninfo.json -o resource.syso
+
+      - name: Build FrankenPHP
+        working-directory: frankenphp\caddy\frankenphp
+        run: |
+          $customVersion = "FrankenPHP $env:FRANKENPHP_VERSION PHP $env:PHP_VERSION Caddy"
+          go build -ldflags="-extldflags=-fuse-ld=lld -X 'github.com/caddyserver/caddy/v2.CustomVersion=$customVersion' -X 'github.com/caddyserver/caddy/v2.CustomBinaryName=frankenphp' -X 'github.com/caddyserver/caddy/v2/modules/caddyhttp.ServerHeader=FrankenPHP Caddy'"
+
+      - name: Create Directory
+        run: |
+          Copy-Item frankenphp\caddy\frankenphp\frankenphp.exe $env:DIR_NAME
+          Copy-Item watcher\libwatcher-c.dll $env:DIR_NAME
+          Copy-Item frankenphp\vcpkg_installed\x64-windows\bin\brotlienc.dll $env:DIR_NAME
+          Copy-Item frankenphp\vcpkg_installed\x64-windows\bin\brotlidec.dll $env:DIR_NAME
+          Copy-Item frankenphp\vcpkg_installed\x64-windows\bin\brotlicommon.dll $env:DIR_NAME
+          Copy-Item frankenphp\vcpkg_installed\x64-windows\bin\pthreadVC3.dll $env:DIR_NAME
+
+      # Refuse to publish a build that is not what the index will claim it is.
+      - name: Smoke test
+        run: |
+          $phpExe = Join-Path $env:DIR_NAME 'php.exe'
+          $actualPhp = (& $phpExe -r 'echo PHP_VERSION;').Trim()
+          if ($actualPhp -ne $env:PHP_VERSION) { throw "Bundled php.exe is $actualPhp, expected $env:PHP_VERSION." }
+
+          $out = (& (Join-Path $env:DIR_NAME 'frankenphp.exe') version) -join ' '
+          Write-Host $out
+          if ($out -notmatch [regex]::Escape($env:FRANKENPHP_VERSION)) { throw "frankenphp.exe does not report FrankenPHP $env:FRANKENPHP_VERSION." }
+          if ($out -notmatch [regex]::Escape("PHP $env:PHP_VERSION")) { throw "frankenphp.exe does not report PHP $env:PHP_VERSION." }
+
+          $ts = (& $phpExe -r 'echo ZEND_THREAD_SAFE ? "ts" : "nts";').Trim()
+          if ($ts -ne 'ts') { throw "FrankenPHP needs a thread-safe PHP, got $ts." }
+
+      - name: Zip and describe
+        run: |
+          Compress-Archive -Path "$env:DIR_NAME\*" -DestinationPath $env:ZIP_NAME
+          $zip = Get-Item $env:ZIP_NAME
+          $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          [ordered]@{
+            frankenphp = $env:FRANKENPHP_VERSION
+            php        = $env:PHP_VERSION
+            phpBuild   = '${{ matrix.build }}'
+            compiler   = '${{ matrix.vs }}'
+            asset      = $zip.Name
+            sha256     = $hash
+            size       = $zip.Length
+            builtAt    = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          } | ConvertTo-Json | Set-Content "$($zip.BaseName).build.json" -Encoding utf8
+
+          Write-Host "$($zip.Name)  $($zip.Length) bytes  sha256 $hash"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ github.workspace }}\${{ env.ZIP_NAME }}
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frankenphp-${{ needs.plan.outputs.fphp_version }}-php${{ matrix.php }}-windows-x86_64
+          path: |
+            ${{ env.ZIP_NAME }}
+            frankenphp-*.build.json
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    # Publish whatever built, even when another PHP line failed.
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.has_builds == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frankenphp-*-windows-x86_64
+          merge-multiple: true
+          path: dl
+
+      - name: Publish releases and update the index
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          metas=(dl/*.build.json)
+          if [ ${#metas[@]} -eq 0 ]; then
+            echo "::warning::No finished builds to publish."
+            exit 0
+          fi
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          auth="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          # The data branch holds index.json. It is separate from main/develop, and release tags point at it.
+          if git ls-remote --exit-code --heads "$auth" frankenphp-index >/dev/null 2>&1; then
+            git clone --quiet --branch frankenphp-index --single-branch "$auth" data
+          else
+            mkdir data
+            git -C data init --quiet --initial-branch frankenphp-index
+            git -C data remote add origin "$auth"
+            printf '%s\n' '# FrankenPHP build index' '' \
+              'Data branch written by the "Build FrankenPHP per PHP version" workflow. `index.json` lists the FrankenPHP Windows builds (one per PHP minor) that PHP Manager can install. Do not edit by hand.' \
+              > data/README.md
+            git -C data add README.md
+            git -C data commit --quiet -m "Create the FrankenPHP build index branch"
+            git -C data push --quiet origin frankenphp-index
+          fi
+          target="$(git -C data rev-parse HEAD)"
+
+          mkdir -p published
+          for meta in "${metas[@]}"; do
+            fver="$(jq -r .frankenphp "$meta")"
+            php="$(jq -r .php "$meta")"
+            asset="$(jq -r .asset "$meta")"
+            sha="$(jq -r .sha256 "$meta")"
+            tag="frankenphp-${fver}-php${php}"
+
+            # Releases are immutable once published; never touch an existing one or the index would disagree with it.
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::notice::$tag already exists; leaving it as is."
+              continue
+            fi
+
+            notes="FrankenPHP ${fver} for Windows x64, built against PHP ${php} (thread-safe).
+
+          Built from https://github.com/php/frankenphp/releases/tag/v${fver} by the workflow in this repository, because upstream's Windows zip bundles only the newest PHP.
+
+          SHA-256: \`${sha}\`
+
+          Verify: \`gh attestation verify ${asset} --repo ${GITHUB_REPOSITORY}\`"
+
+            gh release create "$tag" --draft --prerelease --target "$target" \
+              --title "FrankenPHP ${fver} (PHP ${php}, Windows x64)" --notes "$notes"
+            gh release upload "$tag" "dl/${asset}"
+            gh release edit "$tag" --draft=false --prerelease --latest=false
+            cp "$meta" published/
+          done
+
+          pubs=(published/*.build.json)
+          if [ ${#pubs[@]} -eq 0 ]; then
+            echo "Nothing new was published; the index is unchanged."
+            exit 0
+          fi
+
+          pwsh -NoProfile -File .github/scripts/frankenphp-index.ps1 \
+            -MetadataDir published -IndexPath data/index.json -Repo "$GITHUB_REPOSITORY"
+
+          git -C data add index.json
+          git -C data commit --quiet -m "Index ${#pubs[@]} FrankenPHP build(s)"
+          git -C data pull --quiet --rebase origin frankenphp-index || true
+          git -C data push --quiet origin frankenphp-index
+          echo "Index updated: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/frankenphp-index/index.json"
