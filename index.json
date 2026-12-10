@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-10T10:06:27Z",
+  "updated": "2026-12-10T10:36:14Z",
   "builds": [
     {
       "frankenphp": "1.14.1",
@@ -14,6 +14,19 @@
       "sha256": "a60a948bf2f6058f6a53d50ff921e8946117f7ff48ac9b8a62ed4170b77292fd",
       "size": 63639331,
       "built": "2026-12-10T10:05:54Z"
+    },
+    {
+      "frankenphp": "1.14.1",
+      "php": "8.5.13",
+      "phpMinor": "8.5",
+      "arch": "x86_64",
+      "compiler": "vs17",
+      "tag": "frankenphp-1.14.1-php8.5.13",
+      "asset": "frankenphp-1.14.1-php8.5.13-windows-x86_64.zip",
+      "url": "https://github.com/masgeek/frankenphp-windows-deploy/releases/download/frankenphp-1.14.1-php8.5.13/frankenphp-1.14.1-php8.5.13-windows-x86_64.zip",
+      "sha256": "8c539629f1941a1ca11cc4ae986a5342bd3add2c7d0ce22788d70f17398653d6",
+      "size": 61156793,
+      "built": "2026-12-10T10:35:42Z"
     }
   ]
 }
