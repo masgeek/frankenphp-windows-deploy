@@ -36,6 +36,7 @@ if (Test-FrankenPhpHelpRequested -ShowHelp:$ShowHelp -Arguments $args -Invocatio
 }
 Assert-FrankenPhpAdministrator
 
+$deploymentConfig = @{}
 if (Test-Path $ConfigPath -PathType Leaf) {
     $deploymentConfig = Import-PowerShellDataFile $ConfigPath
     foreach ($parameterName in @(
@@ -48,6 +49,8 @@ if (Test-Path $ConfigPath -PathType Leaf) {
     }
 }
 
+$installPathExplicit = $PSBoundParameters.ContainsKey('InstallPath') -or $deploymentConfig.ContainsKey('InstallPath')
+$InstallPath = Resolve-FrankenPhpInstallPath -InstallPath $InstallPath -Explicit:$installPathExplicit
 $InstallPath = [IO.Path]::GetFullPath($InstallPath)
 $legacyServiceExecutable = Join-Path $InstallPath 'frankenphp-service.exe'
 $serviceId = $ServiceName

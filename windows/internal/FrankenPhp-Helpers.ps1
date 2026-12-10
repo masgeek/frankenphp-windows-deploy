@@ -76,3 +76,59 @@ function Resolve-FrankenPhpAppPath {
 
     $AppPath
 }
+
+function Find-FrankenPhpInstallPath {
+    param()
+
+    $candidates = [Collections.Generic.List[string]]::new()
+
+    foreach ($scope in 'Process', 'User', 'Machine') {
+        $value = [Environment]::GetEnvironmentVariable('FRANKENPHP_INSTALL', $scope)
+        if ($value) { $candidates.Add($value) }
+    }
+
+    $command = Get-Command frankenphp.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) { $candidates.Add((Split-Path -Parent $command.Source)) }
+
+    foreach ($path in @(
+        'C:\FrankenPHP',
+        (Join-Path $env:ProgramFiles 'FrankenPHP'),
+        (Join-Path $env:ProgramData 'FrankenPHP'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\FrankenPHP'),
+        (Join-Path $env:LOCALAPPDATA 'FrankenPHP')
+    )) {
+        if ($path) { $candidates.Add($path) }
+    }
+
+    $found = @()
+    foreach ($candidate in $candidates) {
+        try { $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\') } catch { continue }
+        if ($full -in $found) { continue }
+        if (Test-Path (Join-Path $full 'frankenphp.exe') -PathType Leaf) { $found += $full }
+    }
+
+    $complete = @($found | Where-Object { Test-Path (Join-Path $_ 'php.exe') -PathType Leaf })
+    if ($complete.Count -gt 0) { return $complete[0] }
+    if ($found.Count -gt 0) { return $found[0] }
+    $null
+}
+
+function Resolve-FrankenPhpInstallPath {
+    param(
+        [string] $InstallPath,
+        [switch] $Explicit
+    )
+
+    if ($Explicit) {
+        return $InstallPath
+    }
+
+    $detected = Find-FrankenPhpInstallPath
+    if ($detected) {
+        Write-Host "Detected FrankenPHP at $detected" -ForegroundColor Green
+        return $detected
+    }
+
+    Write-Verbose "FrankenPHP was not detected; using '$InstallPath'."
+    $InstallPath
+}

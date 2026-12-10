@@ -7,7 +7,7 @@ The scripts do not install PHP, FrankenPHP or PHP extensions, and they do not to
 ## Requirements
 
 - Windows PowerShell 5.1 or PowerShell 7, run as Administrator
-- The FrankenPHP Windows release extracted to the install path (default `C:\FrankenPHP`), containing `frankenphp.exe` and `php.exe`
+- The FrankenPHP Windows release extracted somewhere detectable (see below) or to `C:\FrankenPHP`, containing `frankenphp.exe` and `php.exe`
 - A `php.ini` in the install path, with every extension the application needs (for example `pdo_sqlsrv`, `redis`) already configured
 - [Servy](https://github.com/aelassas/servy) installed, with `servy-cli` in `PATH`
 - A deployed Laravel application with `.env`, dependencies, assets and caches prepared, and Laravel Octane installed
@@ -45,7 +45,7 @@ When `-AppPath` is omitted, setup prompts for the application directory and offe
 | Parameter | Default | Purpose |
 |---|---|---|
 | `-AppPath` | `C:\app` | Laravel application directory |
-| `-InstallPath` | `C:\FrankenPHP` | FrankenPHP directory |
+| `-InstallPath` | auto-detected, else `C:\FrankenPHP` | FrankenPHP directory |
 | `-Port` | `8001` | Public listener port |
 | `-AdminPort` | `2020` | Octane admin port, must differ from `-Port` |
 | `-Workers` | `2` | Octane worker count |
@@ -62,6 +62,16 @@ When `-AppPath` is omitted, setup prompts for the application directory and offe
 
 Every script accepts `--help` and prints its parameters without running anything. `-WhatIf` is supported by `Setup-FrankenPhp.ps1`.
 
+## FrankenPHP detection
+
+When `-InstallPath` is not passed and the config file has no `InstallPath`, setup and the service script look for `frankenphp.exe` in this order and use the first folder that has it, preferring one that also has `php.exe`:
+
+1. the `FRANKENPHP_INSTALL` environment variable (process, user, then machine)
+2. `frankenphp.exe` on `PATH`
+3. `C:\FrankenPHP`, `%ProgramFiles%\FrankenPHP`, `%ProgramData%\FrankenPHP`, `%LOCALAPPDATA%\Programs\FrankenPHP`, `%LOCALAPPDATA%\FrankenPHP`
+
+An explicit parameter or config value always wins and is never second-guessed. If nothing is found, it falls back to `C:\FrankenPHP` and fails with a clear message.
+
 ## Configuration file
 
 Create `frankenphp-deploy.psd1` two directories above `windows/` (the repository root when this folder is a submodule named `deploy`):
@@ -69,7 +79,7 @@ Create `frankenphp-deploy.psd1` two directories above `windows/` (the repository
 ```powershell
 @{
     AppPath = 'C:\app'
-    InstallPath = 'C:\FrankenPHP'
+    InstallPath = 'C:\FrankenPHP'   # optional; omit to auto-detect
     ServiceName = 'my-app-frankenphp'
     ServiceDisplayName = 'My App - FrankenPHP'
     ServiceDescription = 'FrankenPHP and Laravel Octane service for My App.'
@@ -109,6 +119,7 @@ servy-cli restart --name=<ServiceName>
 
 ## Troubleshooting
 
+- **FrankenPHP is not installed at ...** — extract the release, set `FRANKENPHP_INSTALL`, or pass `-InstallPath`.
 - **php.ini was not found** — put a `php.ini` in the install path first.
 - **Laravel failed to boot with FrankenPHP** — usually a missing extension in `php.ini`; run `php.exe -m` from the install path to see what is loaded.
 - **Health check fails** — read the service logs under the install path's `logs` folder.

@@ -42,6 +42,7 @@ function Write-Step([string] $Message) {
     Write-Host "`n==> $Message" -ForegroundColor Cyan
 }
 
+$deploymentConfig = @{}
 if (Test-Path $ConfigPath -PathType Leaf) {
     $deploymentConfig = Import-PowerShellDataFile $ConfigPath
     foreach ($parameterName in @(
@@ -55,6 +56,8 @@ if (Test-Path $ConfigPath -PathType Leaf) {
     }
 }
 
+$installPathExplicit = $PSBoundParameters.ContainsKey('InstallPath') -or $deploymentConfig.ContainsKey('InstallPath')
+$InstallPath = Resolve-FrankenPhpInstallPath -InstallPath $InstallPath -Explicit:$installPathExplicit
 $InstallPath = [IO.Path]::GetFullPath($InstallPath)
 $frankenPhp = Join-Path $InstallPath 'frankenphp.exe'
 $php = Join-Path $InstallPath 'php.exe'
