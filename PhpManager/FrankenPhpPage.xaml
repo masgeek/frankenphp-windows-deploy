@@ -11,9 +11,25 @@
                     <TextBlock Text="Runtime" Style="{StaticResource SubText}" Margin="0,0,0,8"/>
                     <TextBlock x:Name="FrankenPhpStatus" Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <WrapPanel>
-                        <Button x:Name="InstallBtn" Content="Install / Update Runtime" Style="{StaticResource ActionButton}" Click="Install_Click"/>
-                        <Button x:Name="SetPathBtn" Content="Add to System PATH" Style="{StaticResource ActionButton}" Margin="8,0,0,0" Click="SetPath_Click"/>
+                        <Button x:Name="InstallBtn" Content="Install Latest (upstream)" Style="{StaticResource SecondaryButton}" Click="Install_Click"
+                                ToolTip="Upstream's own Windows build, which always bundles the newest PHP"/>
+                        <Button x:Name="SetPathBtn" Content="Add to System PATH" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="SetPath_Click"/>
                     </WrapPanel>
+
+                    <TextBlock Text="Choose a PHP version" Style="{StaticResource SubText}" Margin="0,16,0,4"/>
+                    <WrapPanel>
+                        <TextBlock Text="PHP" Foreground="#374151" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="PhpMinorCombo" Width="90" Padding="4" Margin="0,0,16,0" VerticalAlignment="Center"
+                                  SelectionChanged="PhpMinorCombo_SelectionChanged"/>
+                        <TextBlock Text="FrankenPHP" Foreground="#374151" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="BuildCombo" Width="300" Padding="4" Margin="0,0,16,0" VerticalAlignment="Center"
+                                  DisplayMemberPath="Display" SelectionChanged="BuildCombo_SelectionChanged"/>
+                        <Button x:Name="InstallBuildBtn" Content="Install This Build" Style="{StaticResource ActionButton}" Margin="0,0,8,0" Click="InstallBuild_Click" IsEnabled="False"/>
+                        <Button x:Name="RefreshBuildsBtn" Content="Refresh List" Style="{StaticResource SecondaryButton}" Click="RefreshBuilds_Click"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="BuildInfoText" Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,4,0,0"
+                               Text="Only one FrankenPHP can be installed at a time: installing a build replaces the current one. Your services, Servy and php.ini are kept. Stop running services first, and reinstall any extensions you added, because they belong to the PHP that was replaced."/>
                 </StackPanel>
             </Border>
 
