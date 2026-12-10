@@ -71,3 +71,7 @@ To release manually, run the **Publish Release** workflow from the Actions tab w
 - No .NET runtime required (self-contained)
 - Admin privileges only for system PATH updates
 - Servy required for FrankenPHP service management
+
+## PowerShell deployment scripts
+
+`windows/` also holds a small PowerShell alternative that installs a Laravel Octane app as a FrankenPHP Windows service and smoke tests it, without the GUI. See [windows/README.md](windows/README.md).
