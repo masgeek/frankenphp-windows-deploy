@@ -181,9 +181,21 @@ jobs:
           "$watcherRoot" >> $env:GITHUB_PATH
           "$phpBin" >> $env:GITHUB_PATH
 
+          # Upstream only builds the newest PHP (vs18). The older PHP packs (8.3 = vs16, 8.4 and 8.5 = vs17) need two
+          # workarounds, found from the first run of this workflow:
+          #  - vs16 headers (PHP 8.3) call _AddressOfReturnAddress() in zend_call_stack.h without including <intrin.h>,
+          #    which clang rejects as an implicit declaration, so include it for every translation unit.
+          #  - FrankenPHP's frankenphp.c defines the thread-local _tsrm_ls_cache (TSRMLS_MAIN_CACHE_DEFINE) and the
+          #    older packs' php8embed.lib(php_embed.obj) defines it too, so lld-link stops with "duplicate symbol".
+          #    Both are the same TLS slot, so letting the linker keep one definition is safe.
+          $extraCflags = ''
+          $extraLdflags = ''
+          if ('${{ matrix.vs }}' -eq 'vs16') { $extraCflags = ' -include intrin.h' }
+          if ('${{ matrix.vs }}' -ne 'vs18') { $extraLdflags = ' -Wl,/FORCE:MULTIPLE' }
+
           "PKG_CONFIG_PATH=$vcpkgRoot\lib\pkgconfig" >> $env:GITHUB_ENV
-          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext" >> $env:GITHUB_ENV
-          "CGO_LDFLAGS=-L$vcpkgRoot\lib -lbrotlienc -L$watcherRoot -llibwatcher-c -L$phpBin -L$phpDevel\lib -lphp8ts -lphp8embed" >> $env:GITHUB_ENV
+          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext$extraCflags" >> $env:GITHUB_ENV
+          "CGO_LDFLAGS=-L$vcpkgRoot\lib -lbrotlienc -L$watcherRoot -llibwatcher-c -L$phpBin -L$phpDevel\lib -lphp8ts -lphp8embed$extraLdflags" >> $env:GITHUB_ENV
 
       - name: Embed Windows icon and metadata
         working-directory: frankenphp\caddy\frankenphp
