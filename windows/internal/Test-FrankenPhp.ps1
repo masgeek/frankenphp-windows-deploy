@@ -65,26 +65,6 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Unable to query FrankenPHP PHP modules.'
 }
 
-$requiredModules = @(
-    'curl',
-    'fileinfo',
-    'intl',
-    'mbstring',
-    'openssl',
-    'PDO',
-    'pdo_pgsql',
-    'pdo_sqlite',
-    'pdo_sqlsrv',
-    'redis',
-    'sqlite3',
-    'sqlsrv'
-)
-
-$missingModules = $requiredModules | Where-Object { $_ -notin $modules }
-if ($missingModules.Count -gt 0) {
-    throw "Missing required FrankenPHP modules: $($missingModules -join ', ')"
-}
-
 & $php (Join-Path $AppPath 'artisan') about
 if ($LASTEXITCODE -ne 0) {
     throw 'Laravel failed to boot with FrankenPHP.'

@@ -12,8 +12,6 @@ param(
     [int] $Workers = 2,
     [ValidateRange(1, 10000)]
     [int] $MaxRequests = 250,
-    [string] $SqlServerDriverVersion = '5.13.3',
-    [string] $RedisExtensionVersion = '6.3.0',
     [string] $ServiceName = 'laravel-frankenphp',
     [string] $ServiceDisplayName = 'Laravel - FrankenPHP',
     [string] $ServiceDescription = 'FrankenPHP and Laravel Octane service.',
@@ -48,7 +46,7 @@ if (Test-Path $ConfigPath -PathType Leaf) {
     $deploymentConfig = Import-PowerShellDataFile $ConfigPath
     foreach ($parameterName in @(
         'AppPath', 'InstallPath', 'Port', 'AdminPort', 'Workers', 'MaxRequests',
-        'SqlServerDriverVersion', 'RedisExtensionVersion', 'ServiceName',
+        'ServiceName',
         'ServiceDisplayName', 'ServiceDescription', 'FirewallRuleName', 'HealthPath', 'LogPath'
     )) {
         if (-not $PSBoundParameters.ContainsKey($parameterName) -and $deploymentConfig.ContainsKey($parameterName)) {
@@ -154,23 +152,7 @@ Invoke-CheckedCommand $frankenPhp @('version')
 Write-Step 'Updating Caddy configuration'
 Copy-Item (Join-Path $scriptPath 'Caddyfile') $caddyFile -Force
 
-$env:PHPRC = $phpIni
-$env:FRANKENPHP_EXT_DIR = Join-Path $InstallPath 'ext'
-
-Write-Step 'Installing Microsoft SQL Server PHP drivers'
-& (Join-Path $scriptPath 'internal\Install-FrankenPhpSqlServerDrivers.ps1') `
-    -InstallPath $InstallPath `
-    -DriverVersion $SqlServerDriverVersion
-
-Write-Step 'Installing the PHP Redis extension'
-& (Join-Path $scriptPath 'internal\Install-FrankenPhpRedisExtension.ps1') `
-    -InstallPath $InstallPath `
-    -ExtensionVersion $RedisExtensionVersion
-
-Write-Step 'Publishing the FrankenPHP runtime environment'
-& (Join-Path $scriptPath 'internal\Set-FrankenPhpSystemPath.ps1') -InstallPath $InstallPath
-
-Write-Step 'Validating the FrankenPHP runtime'
+Write-Step 'Smoke testing the FrankenPHP runtime and Laravel'
 & (Join-Path $scriptPath 'internal\Test-FrankenPhp.ps1') `
     -FrankenPhp $frankenPhp `
     -AppPath $AppPath `
@@ -192,5 +174,5 @@ Write-Step 'Installing and starting the FrankenPHP service'
     -Development:$Development `
     -OpenFirewall:$OpenFirewall
 
-Write-Host 'IIS was not modified and remains available for rollback.' -ForegroundColor Green
+Write-Host 'FrankenPHP service installed and passed the health check.' -ForegroundColor Green
 if ($transcriptStarted) { Stop-Transcript | Out-Null }

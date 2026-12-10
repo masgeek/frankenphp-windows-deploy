@@ -43,6 +43,6 @@ Every value can also be passed as a script parameter, and parameters take preced
 .\deploy\windows\Setup-FrankenPhp.ps1 -OpenFirewall
 ```
 
-Setup copies the Caddyfile, installs the SQL Server and Redis extensions, publishes FrankenPHP to the machine PATH, validates Laravel, then installs and starts the Servy service. It does not install dependencies, build assets, run migrations or modify `.env`.
+Setup copies the Caddyfile, smoke tests that Laravel boots under FrankenPHP, then installs and starts the Servy service and checks its health endpoint. It does not install PHP extensions. It does not install dependencies, build assets, run migrations or modify `.env`.
 
 Use `-Development` for a service with `APP_ENV=local` and `APP_DEBUG=true`. The service can be reinstalled alone with `windows\internal\Install-FrankenPhpService.ps1`, and removed with `-Uninstall`.
