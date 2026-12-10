@@ -18,7 +18,11 @@ public partial class FrankenPhpPage : UserControl
         PresetCombo.SelectedIndex = 0;
         PresetCombo.SelectionChanged += (_, _) => PresetDescText.Text = SelectedPreset()?.Description ?? "";
         PresetDescText.Text = SelectedPreset()?.Description ?? "";
-        Loaded += (_, _) => RefreshAll();
+        Loaded += async (_, _) =>
+        {
+            RefreshAll();
+            await LoadBuildsAsync();
+        };
     }
 
     private readonly List<FrankenPresets.Preset> _presets;
@@ -364,6 +368,123 @@ public partial class FrankenPhpPage : UserControl
     private void Refresh_Click(object sender, RoutedEventArgs e)
     {
         RefreshAll();
+    }
+
+    // --- FrankenPHP per PHP version ---------------------------------------------------------------
+
+    private List<FrankenBuild> _builds = [];
+    private bool _loadingBuilds;
+
+    private async Task LoadBuildsAsync()
+    {
+        _loadingBuilds = true;
+        RefreshBuildsBtn.IsEnabled = false;
+        BuildInfoText.Text = "Loading the available builds...";
+        try
+        {
+            _builds = await FrankenPhpBuilds.FetchAsync();
+            var installed = FrankenPhpInstall.ReadInstalled(PhpService.FrankenPhpPath);
+            var minors = FrankenReleaseCatalog.PhpMinors(_builds);
+
+            PhpMinorCombo.ItemsSource = minors;
+            // open on the PHP line that is installed now, else the newest
+            var installedMinor = installed.Php == null ? null : string.Join('.', installed.Php.Split('.').Take(2));
+            PhpMinorCombo.SelectedItem = installedMinor != null && minors.Contains(installedMinor) ? installedMinor : minors.FirstOrDefault();
+
+            BuildInfoText.Text = _builds.Count == 0
+                ? "No FrankenPHP builds have been published yet. They are built by the \"Build FrankenPHP per PHP version\" workflow."
+                : DescribeInstalled(installed);
+        }
+        catch (Exception ex)
+        {
+            PhpMinorCombo.ItemsSource = null;
+            BuildCombo.ItemsSource = null;
+            BuildInfoText.Text = $"Could not load the builds: {ex.Message}";
+        }
+        finally
+        {
+            _loadingBuilds = false;
+            RefreshBuildsBtn.IsEnabled = true;
+            UpdateInstallBuildButton();
+        }
+    }
+
+    private static string DescribeInstalled((string? Frankenphp, string? Php) installed) =>
+        installed.Frankenphp == null && installed.Php == null
+            ? "No FrankenPHP is installed yet."
+            : $"Installed now: FrankenPHP {installed.Frankenphp ?? "?"} with PHP {installed.Php ?? "?"}.";
+
+    private void PhpMinorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PhpMinorCombo.SelectedItem is not string minor)
+        {
+            BuildCombo.ItemsSource = null;
+            return;
+        }
+
+        var forMinor = FrankenReleaseCatalog.ForMinor(_builds, minor);
+        BuildCombo.ItemsSource = forMinor;
+        BuildCombo.SelectedIndex = forMinor.Count > 0 ? 0 : -1;
+        UpdateInstallBuildButton();
+    }
+
+    private void BuildCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateInstallBuildButton();
+
+    private void UpdateInstallBuildButton()
+    {
+        if (BuildCombo.SelectedItem is not FrankenBuild build)
+        {
+            InstallBuildBtn.IsEnabled = false;
+            InstallBuildBtn.Content = "Install This Build";
+            return;
+        }
+
+        var installed = FrankenPhpInstall.ReadInstalled(PhpService.FrankenPhpPath);
+        var already = FrankenReleaseCatalog.IsInstalled(build, installed.Frankenphp, installed.Php);
+        InstallBuildBtn.Content = already ? "Reinstall This Build" : "Install This Build";
+        InstallBuildBtn.IsEnabled = !_loadingBuilds;
+    }
+
+    private async void RefreshBuilds_Click(object sender, RoutedEventArgs e) => await LoadBuildsAsync();
+
+    private async void InstallBuild_Click(object sender, RoutedEventArgs e)
+    {
+        if (BuildCombo.SelectedItem is not FrankenBuild build)
+            return;
+
+        var installed = FrankenPhpInstall.ReadInstalled(PhpService.FrankenPhpPath);
+        if (installed.Frankenphp != null || installed.Php != null)
+        {
+            var answer = MessageBox.Show(
+                $"Replace FrankenPHP {installed.Frankenphp ?? "?"} (PHP {installed.Php ?? "?"}) with FrankenPHP {build.Frankenphp} (PHP {build.Php})?" +
+                $"{Environment.NewLine}{Environment.NewLine}Only one FrankenPHP is kept. Services, Servy and php.ini are preserved.",
+                "Replace FrankenPHP", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes)
+                return;
+        }
+
+        SetButtonsEnabled(false);
+        InstallBuildBtn.IsEnabled = false;
+        RefreshBuildsBtn.IsEnabled = false;
+        StatusBar.SetStatus($"Installing FrankenPHP {build.Frankenphp} for PHP {build.Php}...", true);
+        try
+        {
+            var message = await FrankenPhpBuilds.InstallAsync(build,
+                new Progress<string>(msg => Dispatcher.Invoke(() => StatusBar.SetStatus(msg, true))));
+            LoadStatus();
+            BuildInfoText.Text = DescribeInstalled(FrankenPhpInstall.ReadInstalled(PhpService.FrankenPhpPath));
+            StatusBar.SetStatus(message);
+        }
+        catch (Exception ex)
+        {
+            StatusBar.SetStatus($"Error: {ex.Message}");
+        }
+        finally
+        {
+            SetButtonsEnabled(true);
+            RefreshBuildsBtn.IsEnabled = true;
+            UpdateInstallBuildButton();
+        }
     }
 
     private async void Install_Click(object sender, RoutedEventArgs e)
