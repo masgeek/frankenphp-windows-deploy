@@ -263,6 +263,44 @@ jobs:
           $ts = (& $phpExe -r 'echo ZEND_THREAD_SAFE ? "ts" : "nts";').Trim()
           if ($ts -ne 'ts') { throw "FrankenPHP needs a thread-safe PHP, got $ts." }
 
+      # The older PHP packs link only because of /FORCE:MULTIPLE (see Prepare env), so prove the server really runs PHP:
+      # start frankenphp.exe, request a page over HTTP and check what PHP reports about itself.
+      - name: Smoke test (serve PHP over HTTP)
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'www'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Set-Content -Path (Join-Path $root 'index.php') -Encoding ascii -Value '<?php echo PHP_VERSION, "|", ZEND_THREAD_SAFE ? "ts" : "nts", "|", PHP_SAPI;'
+
+          $fp = Join-Path $env:DIR_NAME 'frankenphp.exe'
+          $port = 18080
+          $log = Join-Path $env:RUNNER_TEMP 'frankenphp.log'
+          $proc = Start-Process -FilePath $fp -ArgumentList @('php-server', '--root', $root, '--listen', "127.0.0.1:$port") `
+            -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          try {
+            $body = $null
+            foreach ($i in 1..30) {
+              if ($proc.HasExited) { break }
+              try {
+                $body = (Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 5).Content.Trim()
+                break
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+
+            if ($null -eq $body) {
+              Get-Content $log, "$log.err" -ErrorAction SilentlyContinue | Write-Host
+              throw "frankenphp.exe did not answer on port $port (exited: $($proc.HasExited))."
+            }
+
+            Write-Host "FrankenPHP answered: $body"
+            if (-not $body.StartsWith("$env:PHP_VERSION|ts|")) {
+              throw "FrankenPHP answered '$body', expected PHP $env:PHP_VERSION, thread-safe."
+            }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
       - name: Zip and describe
         run: |
           Compress-Archive -Path "$env:DIR_NAME\*" -DestinationPath $env:ZIP_NAME
