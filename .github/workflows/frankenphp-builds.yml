@@ -64,7 +64,8 @@ jobs:
           $listing = Join-Path $env:RUNNER_TEMP 'listing.html'
           $existing = Join-Path $env:RUNNER_TEMP 'existing.txt'
           Invoke-WebRequest -Uri $env:PHP_DOWNLOAD_BASE -OutFile $listing -UseBasicParsing
-          gh release list --repo $env:GITHUB_REPOSITORY --limit 1000 --json tagName --jq '.[].tagName' | Set-Content $existing
+          # drafts are unfinished work (a failed publish), so only published releases count as done
+          gh release list --repo $env:GITHUB_REPOSITORY --limit 1000 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName' | Set-Content $existing
 
           ./.github/scripts/frankenphp-plan.ps1 `
             -FrankenphpVersion $version -PhpMinors $minors `
@@ -236,20 +237,31 @@ jobs:
           Copy-Item frankenphp\vcpkg_installed\x64-windows\bin\brotlicommon.dll $env:DIR_NAME
           Copy-Item frankenphp\vcpkg_installed\x64-windows\bin\pthreadVC3.dll $env:DIR_NAME
 
-      # Refuse to publish a build that is not what the index will claim it is.
+      # Refuse to publish a build that is not what the index will claim it is. The decisive check runs PHP *through the
+      # server we just built* (frankenphp.exe php-cli), because that is the PHP users get; the version text baked into
+      # the binary (`frankenphp.exe version`) and the php.exe shipped next to it are checked too.
       - name: Smoke test
         run: |
+          $fp = Join-Path $env:DIR_NAME 'frankenphp.exe'
+
+          # PHP running inside frankenphp.exe: version and thread safety as that PHP reports them
+          $probe = Join-Path $env:RUNNER_TEMP 'smoke.php'
+          Set-Content -Path $probe -Value '<?php echo PHP_VERSION, "|", ZEND_THREAD_SAFE ? "ts" : "nts";' -Encoding ascii
+          $embedded = ((& $fp php-cli $probe) -join '').Trim()
+          Write-Host "PHP inside frankenphp.exe: $embedded"
+          if ($LASTEXITCODE -ne 0) { throw "frankenphp.exe php-cli failed (exit $LASTEXITCODE)." }
+          if ($embedded -ne "$env:PHP_VERSION|ts") { throw "PHP inside frankenphp.exe reports '$embedded', expected '$env:PHP_VERSION|ts'." }
+
+          # the php.exe that ships in the zip is the same PHP
           $phpExe = Join-Path $env:DIR_NAME 'php.exe'
           $actualPhp = (& $phpExe -r 'echo PHP_VERSION;').Trim()
           if ($actualPhp -ne $env:PHP_VERSION) { throw "Bundled php.exe is $actualPhp, expected $env:PHP_VERSION." }
 
-          $out = (& (Join-Path $env:DIR_NAME 'frankenphp.exe') version) -join ' '
+          # the version banner baked into the binary
+          $out = (& $fp version) -join ' '
           Write-Host $out
           if ($out -notmatch [regex]::Escape($env:FRANKENPHP_VERSION)) { throw "frankenphp.exe does not report FrankenPHP $env:FRANKENPHP_VERSION." }
           if ($out -notmatch [regex]::Escape("PHP $env:PHP_VERSION")) { throw "frankenphp.exe does not report PHP $env:PHP_VERSION." }
-
-          $ts = (& $phpExe -r 'echo ZEND_THREAD_SAFE ? "ts" : "nts";').Trim()
-          if ($ts -ne 'ts') { throw "FrankenPHP needs a thread-safe PHP, got $ts." }
 
       - name: Zip and describe
         run: |
@@ -286,8 +298,9 @@ jobs:
 
   publish:
     needs: [plan, build]
-    # Publish whatever built, even when another PHP line failed.
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.has_builds == 'true' }}
+    # Runs even when nothing new was built or one PHP line failed: it publishes whatever built, resumes unfinished
+    # draft releases, and repairs index entries missing for releases that are already published.
+    if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -298,6 +311,7 @@ jobs:
           persist-credentials: false
 
       - name: Download builds
+        if: needs.plan.outputs.has_builds == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: frankenphp-*-windows-x86_64
@@ -311,11 +325,6 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          metas=(dl/*.build.json)
-          if [ ${#metas[@]} -eq 0 ]; then
-            echo "::warning::No finished builds to publish."
-            exit 0
-          fi
 
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -336,39 +345,89 @@ jobs:
             git -C data push --quiet origin frankenphp-index
           fi
           target="$(git -C data rev-parse HEAD)"
-
           mkdir -p published
-          for meta in "${metas[@]}"; do
+
+          # ---- 1. Repair: published releases that the index does not list yet --------------------------------------
+          # A previous run may have published a release and then failed before pushing the index. The release is
+          # immutable, so the entry is rebuilt from the release's own asset (its real size and digest), never from a
+          # fresh build.
+          indexed() {
+            [ -f data/index.json ] && jq -e --arg t "$1" 'any(.builds[]?; .tag == $t)' data/index.json >/dev/null
+          }
+          while read -r tag; do
+            [[ "$tag" =~ ^frankenphp-([0-9]+\.[0-9]+\.[0-9]+)-php([0-9]+\.[0-9]+\.[0-9]+)$ ]] || continue
+            indexed "$tag" && continue
+            fver="${BASH_REMATCH[1]}"; php="${BASH_REMATCH[2]}"
+            asset="frankenphp-${fver}-php${php}-windows-x86_64.zip"
+
+            info="$(gh release view "$tag" --json assets,publishedAt \
+              --jq "{published: .publishedAt, asset: (.assets[] | select(.name == \"$asset\") | {size: .size, digest: (.digest // \"\")})}" 2>/dev/null || true)"
+            if [ -z "$info" ]; then
+              echo "::warning::$tag is published but has no $asset; not indexing it."
+              continue
+            fi
+
+            sha="$(jq -r '.asset.digest' <<<"$info")"; sha="${sha#sha256:}"
+            size="$(jq -r '.asset.size' <<<"$info")"
+            if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+              # older assets carry no digest: hash the published file itself
+              mkdir -p repair && gh release download "$tag" --pattern "$asset" --dir repair --clobber
+              sha="$(sha256sum "repair/$asset" | cut -d' ' -f1)"
+            fi
+
+            echo "Restoring the index entry for $tag"
+            jq -n --arg f "$fver" --arg p "$php" --arg a "$asset" --arg s "$sha" --argjson z "$size" \
+                  --arg t "$(jq -r '.published' <<<"$info")" \
+              '{frankenphp: $f, php: $p, phpBuild: $p, compiler: "", asset: $a, sha256: $s, size: $z, builtAt: $t}' \
+              > "published/${tag}.build.json"
+          done < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft \
+                     --jq '.[] | select(.isDraft | not) | .tagName | select(startswith("frankenphp-"))')
+
+          # ---- 2. Publish the builds from this run -----------------------------------------------------------------
+          for meta in dl/*.build.json; do
             fver="$(jq -r .frankenphp "$meta")"
             php="$(jq -r .php "$meta")"
             asset="$(jq -r .asset "$meta")"
             sha="$(jq -r .sha256 "$meta")"
             tag="frankenphp-${fver}-php${php}"
 
-            # Releases are immutable once published; never touch an existing one or the index would disagree with it.
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "::notice::$tag already exists; leaving it as is."
-              continue
+            # missing | draft | published
+            state="missing"
+            if rel="$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+              if [ "$rel" = "true" ]; then state="draft"; else state="published"; fi
             fi
 
-            notes="FrankenPHP ${fver} for Windows x64, built against PHP ${php} (thread-safe).
+            case "$state" in
+              published)
+                # Immutable: never touch it (the repair step above indexes it if needed).
+                echo "::notice::$tag is already published; leaving it as is."
+                continue
+                ;;
+              draft)
+                echo "Resuming the unfinished draft $tag"
+                ;;
+              missing)
+                notes="FrankenPHP ${fver} for Windows x64, built against PHP ${php} (thread-safe).
 
           Built from https://github.com/php/frankenphp/releases/tag/v${fver} by the workflow in this repository, because upstream's Windows zip bundles only the newest PHP.
 
           SHA-256: \`${sha}\`
 
           Verify: \`gh attestation verify ${asset} --repo ${GITHUB_REPOSITORY}\`"
+                gh release create "$tag" --draft --prerelease --target "$target" \
+                  --title "FrankenPHP ${fver} (PHP ${php}, Windows x64)" --notes "$notes"
+                ;;
+            esac
 
-            gh release create "$tag" --draft --prerelease --target "$target" \
-              --title "FrankenPHP ${fver} (PHP ${php}, Windows x64)" --notes "$notes"
-            gh release upload "$tag" "dl/${asset}"
+            # A draft can be re-uploaded freely; it only becomes immutable once published below.
+            gh release upload "$tag" "dl/${asset}" --clobber
             gh release edit "$tag" --draft=false --prerelease --latest=false
             cp "$meta" published/
           done
 
           pubs=(published/*.build.json)
           if [ ${#pubs[@]} -eq 0 ]; then
-            echo "Nothing new was published; the index is unchanged."
+            echo "Nothing to add to the index."
             exit 0
           fi
 
