@@ -182,9 +182,21 @@ jobs:
           "$watcherRoot" >> $env:GITHUB_PATH
           "$phpBin" >> $env:GITHUB_PATH
 
+          # Upstream only builds the newest PHP (vs18). The older PHP packs (8.3 = vs16, 8.4 and 8.5 = vs17) need two
+          # workarounds, found from the first run of this workflow:
+          #  - vs16 headers (PHP 8.3) call _AddressOfReturnAddress() in zend_call_stack.h without including <intrin.h>,
+          #    which clang rejects as an implicit declaration, so include it for every translation unit.
+          #  - FrankenPHP's frankenphp.c defines the thread-local _tsrm_ls_cache (TSRMLS_MAIN_CACHE_DEFINE) and the
+          #    older packs' php8embed.lib(php_embed.obj) defines it too, so lld-link stops with "duplicate symbol".
+          #    Both are the same TLS slot, so letting the linker keep one definition is safe.
+          $extraCflags = ''
+          $extraLdflags = ''
+          if ('${{ matrix.vs }}' -eq 'vs16') { $extraCflags = ' -include intrin.h' }
+          if ('${{ matrix.vs }}' -ne 'vs18') { $extraLdflags = ' -Wl,/FORCE:MULTIPLE' }
+
           "PKG_CONFIG_PATH=$vcpkgRoot\lib\pkgconfig" >> $env:GITHUB_ENV
-          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext" >> $env:GITHUB_ENV
-          "CGO_LDFLAGS=-L$vcpkgRoot\lib -lbrotlienc -L$watcherRoot -llibwatcher-c -L$phpBin -L$phpDevel\lib -lphp8ts -lphp8embed" >> $env:GITHUB_ENV
+          "CGO_CFLAGS=-DFRANKENPHP_VERSION=$env:FRANKENPHP_VERSION -I$vcpkgRoot\include -I$watcherRoot -I$phpDevel\include -I$phpDevel\include\main -I$phpDevel\include\TSRM -I$phpDevel\include\Zend -I$phpDevel\include\ext$extraCflags" >> $env:GITHUB_ENV
+          "CGO_LDFLAGS=-L$vcpkgRoot\lib -lbrotlienc -L$watcherRoot -llibwatcher-c -L$phpBin -L$phpDevel\lib -lphp8ts -lphp8embed$extraLdflags" >> $env:GITHUB_ENV
 
       - name: Embed Windows icon and metadata
         working-directory: frankenphp\caddy\frankenphp
@@ -263,6 +275,44 @@ jobs:
           if ($out -notmatch [regex]::Escape($env:FRANKENPHP_VERSION)) { throw "frankenphp.exe does not report FrankenPHP $env:FRANKENPHP_VERSION." }
           if ($out -notmatch [regex]::Escape("PHP $env:PHP_VERSION")) { throw "frankenphp.exe does not report PHP $env:PHP_VERSION." }
 
+      # The older PHP packs link only because of /FORCE:MULTIPLE (see Prepare env), so prove the server really runs PHP:
+      # start frankenphp.exe, request a page over HTTP and check what PHP reports about itself.
+      - name: Smoke test (serve PHP over HTTP)
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'www'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Set-Content -Path (Join-Path $root 'index.php') -Encoding ascii -Value '<?php echo PHP_VERSION, "|", ZEND_THREAD_SAFE ? "ts" : "nts", "|", PHP_SAPI;'
+
+          $fp = Join-Path $env:DIR_NAME 'frankenphp.exe'
+          $port = 18080
+          $log = Join-Path $env:RUNNER_TEMP 'frankenphp.log'
+          $proc = Start-Process -FilePath $fp -ArgumentList @('php-server', '--root', $root, '--listen', "127.0.0.1:$port") `
+            -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          try {
+            $body = $null
+            foreach ($i in 1..30) {
+              if ($proc.HasExited) { break }
+              try {
+                $body = (Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 5).Content.Trim()
+                break
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+
+            if ($null -eq $body) {
+              Get-Content $log, "$log.err" -ErrorAction SilentlyContinue | Write-Host
+              throw "frankenphp.exe did not answer on port $port (exited: $($proc.HasExited))."
+            }
+
+            Write-Host "FrankenPHP answered: $body"
+            if (-not $body.StartsWith("$env:PHP_VERSION|ts|")) {
+              throw "FrankenPHP answered '$body', expected PHP $env:PHP_VERSION, thread-safe."
+            }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
       - name: Zip and describe
         run: |
           Compress-Archive -Path "$env:DIR_NAME\*" -DestinationPath $env:ZIP_NAME
@@ -288,7 +338,7 @@ jobs:
           subject-path: ${{ github.workspace }}\${{ env.ZIP_NAME }}
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frankenphp-${{ needs.plan.outputs.fphp_version }}-php${{ matrix.php }}-windows-x86_64
           path: |
@@ -312,7 +362,7 @@ jobs:
 
       - name: Download builds
         if: needs.plan.outputs.has_builds == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: frankenphp-*-windows-x86_64
           merge-multiple: true
