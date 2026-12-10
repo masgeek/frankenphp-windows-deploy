@@ -30,6 +30,7 @@ public static class UrlDatabase
         ("SQL Server", "Download", "https://github.com/microsoft/msphpsql/releases/download/v{version}/Windows_{version}RTW.zip", "SQL Server drivers. Token: {version}", true),
 
         ("FrankenPHP", "Download", "https://github.com/php/frankenphp/releases/{path}/frankenphp-windows-x86_64.zip", "FrankenPHP runtime. Token: {path}", true),
+        ("FrankenPHP", "Builds API", "https://api.github.com/repos/masgeek/frankenphp-windows-deploy/releases?per_page=100", "GitHub API listing this project's FrankenPHP builds per PHP version (releases tagged frankenphp-<version>-php<version>)", true),
         ("Servy", "Download", "https://github.com/aelassas/servy/releases", "Servy releases page; the latest x64 portable CLI package is picked automatically (or give a direct .7z/.zip link)", true),
         ("CA Certificate", "Download", "https://curl.se/ca/cacert.pem", "Mozilla CA certificate bundle", true),
         ("Composer", "Download", "https://getcomposer.org/download/latest-stable/composer.phar", "Composer PHAR (latest stable)", true),

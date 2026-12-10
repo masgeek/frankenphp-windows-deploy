@@ -131,6 +131,9 @@ var parts = path.Split(new[] { "{0}" }, StringSplitOptions.None);
 
     public static class FrankenPhp
     {
+        /// <summary>GitHub API list of this project's per-PHP FrankenPHP releases (see FrankenReleaseCatalog).</summary>
+        public static string BuildsApiUrl => Get("FrankenPHP", "Builds API");
+
         public static string DownloadUrl(string version = "latest")
         {
             var template = Get("FrankenPHP", "Download");
