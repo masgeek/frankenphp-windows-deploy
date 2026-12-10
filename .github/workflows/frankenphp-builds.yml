@@ -185,13 +185,15 @@ jobs:
           # Upstream only builds the newest PHP (vs18). The older PHP packs (8.3 = vs16, 8.4 and 8.5 = vs17) need two
           # workarounds, found from the first run of this workflow:
           #  - vs16 headers (PHP 8.3) call _AddressOfReturnAddress() in zend_call_stack.h without including <intrin.h>,
-          #    which clang rejects as an implicit declaration, so include it for every translation unit.
+          #    which clang rejects as an implicit declaration. A forced -include intrin.h breaks: CGO_CFLAGS also reaches
+          #    runtime/cgo's assembly files (adcintrin.h: "unexpected token in argument list"). Map the intrinsic to the
+          #    builtin instead; Zend only uses it for stack-limit detection.
           #  - FrankenPHP's frankenphp.c defines the thread-local _tsrm_ls_cache (TSRMLS_MAIN_CACHE_DEFINE) and the
           #    older packs' php8embed.lib(php_embed.obj) defines it too, so lld-link stops with "duplicate symbol".
           #    Both are the same TLS slot, so letting the linker keep one definition is safe.
           $extraCflags = ''
           $extraLdflags = ''
-          if ('${{ matrix.vs }}' -eq 'vs16') { $extraCflags = ' -include intrin.h' }
+          if ('${{ matrix.vs }}' -eq 'vs16') { $extraCflags = ' -D_AddressOfReturnAddress()=__builtin_frame_address(0)' }
           if ('${{ matrix.vs }}' -ne 'vs18') { $extraLdflags = ' -Wl,/FORCE:MULTIPLE' }
 
           "PKG_CONFIG_PATH=$vcpkgRoot\lib\pkgconfig" >> $env:GITHUB_ENV
