@@ -2,5 +2,57 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "minimumReleaseAge": "3 days",
+  "prConcurrentLimit": 4,
+  "packageRules": [
+    {
+      "description": "Every GitHub Action and runner image in one PR (majors included, they rarely break workflows).",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "NuGet minor and patch updates in one PR.",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "NuGet packages (minor and patch)"
+    },
+    {
+      "description": "NuGet major updates in one PR, kept apart so a breaking major never blocks the safe bumps.",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "NuGet packages (major)"
+    },
+    {
+      "description": "The test stack must move together, whatever the update type.",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "Microsoft.NET.Test.Sdk",
+        "xunit",
+        "xunit.*"
+      ],
+      "groupName": "Test stack (xunit and test SDK)"
+    }
   ]
 }
