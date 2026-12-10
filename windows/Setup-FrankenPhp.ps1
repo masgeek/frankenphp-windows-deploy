@@ -63,6 +63,9 @@ $php = Join-Path $InstallPath 'php.exe'
 if (-not (Test-Path $frankenPhp -PathType Leaf) -or -not (Test-Path $php -PathType Leaf)) {
     throw "FrankenPHP is not installed at $InstallPath. Install the FrankenPHP Windows release there first."
 }
+if (-not (Test-Path (Join-Path $InstallPath 'php.ini') -PathType Leaf)) {
+    throw "php.ini was not found in $InstallPath. Provide a php.ini there before running setup."
+}
 if ($ServiceName -notmatch '^[A-Za-z0-9_.-]+$') {
     throw "Invalid service name '$ServiceName'."
 }
@@ -148,8 +151,7 @@ if ($existingService -and (Test-Path $legacyServiceExecutable -PathType Leaf)) {
 
 Invoke-CheckedCommand $frankenPhp @('version')
 
-Write-Step 'Updating PHP and Caddy configuration'
-& (Join-Path $scriptPath 'internal\Update-FrankenPhpPhpIni.ps1') -InstallPath $InstallPath -Environment Production
+Write-Step 'Updating Caddy configuration'
 Copy-Item (Join-Path $scriptPath 'Caddyfile') $caddyFile -Force
 
 $env:PHPRC = $phpIni

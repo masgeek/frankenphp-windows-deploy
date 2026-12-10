@@ -5,7 +5,7 @@ PowerShell automation for running Laravel Octane with FrankenPHP and Servy on Wi
 ## Requirements
 
 - Windows PowerShell 5.1 or PowerShell 7, elevated
-- The FrankenPHP Windows release already extracted to the install path (default `C:\FrankenPHP`)
+- The FrankenPHP Windows release already extracted to the install path (default `C:\FrankenPHP`), with your `php.ini` in place
 - Servy installed with `servy-cli` in `PATH`
 - A deployed Laravel application with `.env`, dependencies, assets and caches already prepared
 
@@ -15,7 +15,6 @@ PowerShell automation for running Laravel Octane with FrankenPHP and Servy on Wi
 windows/
   Setup-FrankenPhp.ps1      entry point
   Caddyfile                 copied to the install path
-  php.ini, php.ini-development
   internal/                 helpers called by Setup-FrankenPhp.ps1
 ```
 
@@ -44,6 +43,6 @@ Every value can also be passed as a script parameter, and parameters take preced
 .\deploy\windows\Setup-FrankenPhp.ps1 -OpenFirewall
 ```
 
-Setup updates `php.ini` and the Caddyfile, installs the SQL Server and Redis extensions, publishes FrankenPHP to the machine PATH, validates Laravel, then installs and starts the Servy service. It does not install dependencies, build assets, run migrations or modify `.env`.
+Setup copies the Caddyfile, installs the SQL Server and Redis extensions, publishes FrankenPHP to the machine PATH, validates Laravel, then installs and starts the Servy service. It does not install dependencies, build assets, run migrations or modify `.env`.
 
 Use `-Development` for a service with `APP_ENV=local` and `APP_DEBUG=true`. The service can be reinstalled alone with `windows\internal\Install-FrankenPhpService.ps1`, and removed with `-Uninstall`.
