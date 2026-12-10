@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "updated": "2026-12-10T10:06:27Z",
+  "builds": [
+    {
+      "frankenphp": "1.14.1",
+      "php": "8.6.0",
+      "phpMinor": "8.6",
+      "arch": "x86_64",
+      "compiler": "vs18",
+      "tag": "frankenphp-1.14.1-php8.6.0",
+      "asset": "frankenphp-1.14.1-php8.6.0-windows-x86_64.zip",
+      "url": "https://github.com/masgeek/frankenphp-windows-deploy/releases/download/frankenphp-1.14.1-php8.6.0/frankenphp-1.14.1-php8.6.0-windows-x86_64.zip",
+      "sha256": "a60a948bf2f6058f6a53d50ff921e8946117f7ff48ac9b8a62ed4170b77292fd",
+      "size": 63639331,
+      "built": "2026-12-10T10:05:54Z"
+    }
+  ]
+}
