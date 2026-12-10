@@ -107,6 +107,7 @@ $appPathCache = Join-Path $windowsPath '.cache'
 $AppPath = Resolve-FrankenPhpAppPath -AppPath $AppPath -Explicit:$PSBoundParameters.ContainsKey('AppPath') -CachePath $appPathCache
 
 $AppPath = [IO.Path]::GetFullPath($AppPath)
+Assert-FrankenPhpAppPath $AppPath
 $artisan = Join-Path $AppPath 'artisan'
 $envFile = Join-Path $AppPath '.env'
 $frankenPhp = Join-Path $InstallPath 'frankenphp.exe'

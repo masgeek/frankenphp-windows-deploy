@@ -132,3 +132,11 @@ function Resolve-FrankenPhpInstallPath {
     Write-Verbose "FrankenPHP was not detected; using '$InstallPath'."
     $InstallPath
 }
+
+function Assert-FrankenPhpAppPath {
+    param([string] $AppPath)
+
+    if ([string]::IsNullOrWhiteSpace($AppPath) -or -not (Test-Path $AppPath -PathType Container)) {
+        throw "The application directory does not exist: $AppPath"
+    }
+}

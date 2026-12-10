@@ -93,6 +93,7 @@ $appPathCache = Join-Path $scriptPath '.cache'
 $AppPath = Resolve-FrankenPhpAppPath -AppPath $AppPath -Explicit:$PSBoundParameters.ContainsKey('AppPath') -CachePath $appPathCache
 
 $AppPath = [IO.Path]::GetFullPath($AppPath)
+Assert-FrankenPhpAppPath $AppPath
 if ($AppPath.TrimEnd('\').Equals($InstallPath.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'AppPath and InstallPath must be different directories.'
 }

@@ -35,6 +35,7 @@ $appPathCache = Join-Path $windowsPath '.cache'
 $AppPath = Resolve-FrankenPhpAppPath -AppPath $AppPath -Explicit:$PSBoundParameters.ContainsKey('AppPath') -CachePath $appPathCache
 
 $AppPath = [IO.Path]::GetFullPath($AppPath)
+Assert-FrankenPhpAppPath $AppPath
 
 if (-not (Test-Path $FrankenPhp -PathType Leaf)) {
     throw "FrankenPHP was not found at $FrankenPhp"
