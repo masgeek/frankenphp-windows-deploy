@@ -3,4 +3,4 @@ obj/
 publish/
 *.cache
 .vs/
-windows/.cache
+.idea
