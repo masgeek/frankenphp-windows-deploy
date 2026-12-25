@@ -1,7 +1,46 @@
 {
   "schema": 1,
-  "updated": "2026-12-18T13:50:22Z",
+  "updated": "2026-12-25T14:43:27Z",
   "builds": [
+    {
+      "frankenphp": "1.14.3",
+      "php": "8.6.1",
+      "phpMinor": "8.6",
+      "arch": "x86_64",
+      "compiler": "vs18",
+      "tag": "frankenphp-1.14.3-php8.6.1",
+      "asset": "frankenphp-1.14.3-php8.6.1-windows-x86_64.zip",
+      "url": "https://github.com/masgeek/frankenphp-windows-deploy/releases/download/frankenphp-1.14.3-php8.6.1/frankenphp-1.14.3-php8.6.1-windows-x86_64.zip",
+      "sha256": "20aa574678ae0c6904f000b3519dc3df7a22acd9ff0ca3ea759d21b06e461303",
+      "size": 63946989,
+      "built": "2026-12-25T14:41:06Z"
+    },
+    {
+      "frankenphp": "1.14.3",
+      "php": "8.5.14",
+      "phpMinor": "8.5",
+      "arch": "x86_64",
+      "compiler": "vs17",
+      "tag": "frankenphp-1.14.3-php8.5.14",
+      "asset": "frankenphp-1.14.3-php8.5.14-windows-x86_64.zip",
+      "url": "https://github.com/masgeek/frankenphp-windows-deploy/releases/download/frankenphp-1.14.3-php8.5.14/frankenphp-1.14.3-php8.5.14-windows-x86_64.zip",
+      "sha256": "7b035a08f8c4aa4b4dfde7201d497e81a2c73f72f2121a6bbc3bb8b72e27bd0d",
+      "size": 61561268,
+      "built": "2026-12-25T14:41:42Z"
+    },
+    {
+      "frankenphp": "1.14.3",
+      "php": "8.4.29",
+      "phpMinor": "8.4",
+      "arch": "x86_64",
+      "compiler": "vs17",
+      "tag": "frankenphp-1.14.3-php8.4.29",
+      "asset": "frankenphp-1.14.3-php8.4.29-windows-x86_64.zip",
+      "url": "https://github.com/masgeek/frankenphp-windows-deploy/releases/download/frankenphp-1.14.3-php8.4.29/frankenphp-1.14.3-php8.4.29-windows-x86_64.zip",
+      "sha256": "15fb72a2cbdc6a424fc7232377eabb4501c52d0e4f99eefe9f45d8f3971f1fcf",
+      "size": 60516309,
+      "built": "2026-12-25T14:41:56Z"
+    },
     {
       "frankenphp": "1.14.2",
       "php": "8.6.1",
